@@ -1,77 +1,43 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useDebounce } from 'use-debounce';
 import { NoteList } from '../NoteList/NoteList';
 import { Modal } from '../Modal/Modal';
 import { NoteForm } from '../NoteForm/NoteForm';
 import { Pagination } from '../Pagination/Pagination';
 import { SearchBox } from '../SearchBox/SearchBox';
-import type { Note } from '../../types/note';
-import { fetchNotes, deleteNote, createNote, type CreateNotePayload } from '../../services/noteService';
+import { fetchNotes, createNote, type CreateNotePayload } from '../../services/noteService';
 
 import css from './App.module.css';
 
 export const App: React.FC = () => {
-  const [notes, setNotes] = useState<Note[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearchQuery] = useDebounce(searchQuery, 500);
   const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
 
-  useEffect(() => {
-    const loadNotes = async () => {
-      try {
-        setIsLoading(true);
-        // Передаем текущую страницу и поисковый запрос в сервис
-        const data = await fetchNotes(currentPage, 12, searchQuery);
-        if (Array.isArray(data)) {
-          setNotes(data);
-          setTotalPages(1);
-        } else if (data && 'notes' in data) {
-          setNotes(data.notes);
-          setTotalPages(data.totalPages || 1);
-        }
-      } catch (error) {
-        console.error('Failed to fetch notes:', error);
-      } finally {
-        setIsLoading(false);
-      }
-    };
+  const queryClient = useQueryClient();
 
-    loadNotes();
-  }, [currentPage, searchQuery]); // Теперь эффект перезапрашивает данные при смене страницы или ввода в поиск
+  const { data, isLoading } = useQuery({
+    queryKey: ['notes', debouncedSearchQuery, currentPage],
+    queryFn: () => fetchNotes(currentPage, 12, debouncedSearchQuery),
+    placeholderData: (previousData) => previousData,
+  });
 
-  const handleDeleteNote = async (id: string) => {
-    try {
-      await deleteNote(id);
-      setNotes((prevNotes) => prevNotes.filter((note) => note.id !== id));
-    } catch (error) {
-      console.error('Failed to delete note:', error);
-    }
-  };
+  const notes = data?.notes || [];
+  const totalPages = data?.totalPages || 1;
 
-  const handleAddNote = async (newNoteData: CreateNotePayload) => {
-    try {
-      await createNote(newNoteData);
+  const addNoteMutation = useMutation({
+    mutationFn: (newNoteData: CreateNotePayload) => createNote(newNoteData),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['notes'] });
       setIsModalOpen(false);
-      
-      if (currentPage === 1) {
-        setIsLoading(true);
-        const data = await fetchNotes(1, 12, searchQuery);
-        if (Array.isArray(data)) {
-          setNotes(data);
-          setTotalPages(1);
-        } else if (data && 'notes' in data) {
-          setNotes(data.notes);
-          setTotalPages(data.totalPages || 1);
-        }
-        setIsLoading(false);
-      } else {
-        setCurrentPage(1);
-      }
-    } catch (error) {
+      setCurrentPage(1);
+    },
+    onError: (error) => {
       console.error('Failed to create note:', error);
-    }
-  };
+    },
+  });
 
   return (
     <div className={css.app}>
@@ -84,27 +50,30 @@ export const App: React.FC = () => {
           }} 
         />
 
-        <Pagination 
-          currentPage={currentPage} 
-          totalPages={totalPages} 
-          onPageChange={setCurrentPage} 
-        />
+        {/* Пагинация в верхней панели */}
+        {totalPages > 1 && (
+          <Pagination 
+            currentPage={currentPage} 
+            totalPages={totalPages} 
+            onPageChange={setCurrentPage} 
+          />
+        )}
 
         <button className={css.button} onClick={() => setIsModalOpen(true)}>
           Create note +
         </button>
       </div>
 
-      {isLoading ? (
+      {isLoading && notes.length === 0 ? (
         <p style={{ textAlign: 'center', padding: '20px' }}>Loading notes...</p>
       ) : (
-        <NoteList notes={notes} onDelete={handleDeleteNote} />
+        <NoteList notes={notes} />
       )}
 
       {isModalOpen && (
         <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)}>
           <NoteForm 
-            onSubmit={handleAddNote} 
+            onSubmit={(newNoteData) => addNoteMutation.mutate(newNoteData)} 
             onClose={() => setIsModalOpen(false)} 
           />
         </Modal>
