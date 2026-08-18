@@ -1,21 +1,41 @@
 import React from 'react';
 import { Formik, Form, Field, ErrorMessage } from 'formik';
 import * as Yup from 'yup';
-import type { CreateNotePayload } from '../../services/noteService';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { createNote, type CreateNotePayload } from '../../services/noteService';
 import css from './NoteForm.module.css';
 
 interface NoteFormProps {
-  onSubmit: (note: CreateNotePayload) => void;
   onClose: () => void;
 }
 
 const validationSchema = Yup.object({
-  title: Yup.string().required('Title is required'),
-  content: Yup.string().required('Content is required'),
-  tag: Yup.string().required('Tag is required'),
+  title: Yup.string()
+    .min(3, 'Title must be at least 3 characters')
+    .max(50, 'Title must be at most 50 characters')
+    .required('Title is required'),
+  content: Yup.string()
+    .max(500, 'Content must be at most 500 characters')
+    .optional(),
+  tag: Yup.string()
+    .oneOf(['Todo', 'Work', 'Personal', 'Meeting', 'Shopping'], 'Invalid tag selection')
+    .required('Tag is required'),
 });
 
-export const NoteForm: React.FC<NoteFormProps> = ({ onSubmit, onClose }) => {
+export const NoteForm: React.FC<NoteFormProps> = ({ onClose }) => {
+  const queryClient = useQueryClient();
+
+  const createMutation = useMutation({
+    mutationFn: (newNote: CreateNotePayload) => createNote(newNote),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['notes'] });
+      onClose();
+    },
+    onError: (error) => {
+      console.error('Failed to create note:', error);
+    },
+  });
+
   const initialValues: CreateNotePayload = {
     title: '',
     content: '',
@@ -27,8 +47,7 @@ export const NoteForm: React.FC<NoteFormProps> = ({ onSubmit, onClose }) => {
       initialValues={initialValues}
       validationSchema={validationSchema}
       onSubmit={(values) => {
-        onSubmit(values);
-        onClose();
+        createMutation.mutate(values);
       }}
     >
       {() => (
@@ -67,6 +86,7 @@ export const NoteForm: React.FC<NoteFormProps> = ({ onSubmit, onClose }) => {
               <option value="Todo">Todo</option>
               <option value="Work">Work</option>
               <option value="Personal">Personal</option>
+              <option value="Meeting">Meeting</option>
               <option value="Shopping">Shopping</option>
             </Field>
             <ErrorMessage name="tag" component="div" className={css.error} />
@@ -76,8 +96,12 @@ export const NoteForm: React.FC<NoteFormProps> = ({ onSubmit, onClose }) => {
             <button type="button" onClick={onClose} className={css.cancelButton}>
               Cancel
             </button>
-            <button type="submit" className={css.submitButton}>
-              Create note
+            <button 
+              type="submit" 
+              className={css.submitButton}
+              disabled={createMutation.isPending}
+            >
+              {createMutation.isPending ? 'Creating...' : 'Create note'}
             </button>
           </div>
         </Form>
